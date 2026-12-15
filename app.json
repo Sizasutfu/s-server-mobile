@@ -11,7 +11,9 @@
       "resizeMode": "contain",
       "backgroundColor": "#16181c"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sizasutfu.sserver"
@@ -23,11 +25,20 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "package": "com.sizacode.sserver",
-      "permissions": ["INTERNET"]
+      "permissions": [
+        "INTERNET"
+      ]
     },
-    "plugins": ["./plugins/withChaquopy"],
+    "plugins": [
+      "./plugins/withChaquopy"
+    ],
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "0a2c244d-0570-4482-919b-0e1655196410"
+      }
     }
   }
 }
