@@ -2,6 +2,7 @@ const {
   withProjectBuildGradle,
   withAppBuildGradle,
   withAndroidManifest,
+  withGradleProperties,
   withDangerousMod,
 } = require('@expo/config-plugins');
 const fs = require('fs');
@@ -12,10 +13,6 @@ const CHAQUOPY_VERSION = '17.0.0';
 const KOTLIN_SRC = path.join(__dirname, 'kotlin');
 const PYTHON_SRC = path.join(__dirname, 'python');
 
-/**
- * Detect the Python provided by the EAS Android build image.
- * EAS images normally have Python 3 at /usr/bin/python3.
- */
 function detectBuildPython() {
   const candidates = ['/usr/bin/python3', '/usr/local/bin/python3'];
   for (const p of candidates) {
@@ -27,18 +24,9 @@ function detectBuildPython() {
       // try next candidate
     }
   }
-  // Fallback only for local prebuild inspection on Windows.
-  // EAS will use the real /usr/bin/python3 path.
-  return { path: '/usr/bin/python3', version: '3.10' };
+  return { path: '/usr/bin/python3', version: '3.14' };
 }
 
-/**
- * Add Chaquopy maven repo + Gradle plugin classpath to android/build.gradle.
- *
- * We insert into the buildscript repositories/dependencies blocks without
- * depending on the exact AGP classpath format, because Expo SDK 58 uses
- * unversioned classpath('com.android.tools.build:gradle').
- */
 function withProjectGradle(config) {
   return withProjectBuildGradle(config, (cfg) => {
     let c = cfg.modResults.contents;
@@ -57,15 +45,8 @@ function withProjectGradle(config) {
       );
     }
 
-    if (!c.includes('chaquo.com/maven')) {
-      throw new Error(
-        'withChaquopy: failed to inject Chaquopy Maven repository into android/build.gradle'
-      );
-    }
-    if (!c.includes('com.chaquo.python:gradle')) {
-      throw new Error(
-        'withChaquopy: failed to inject Chaquopy classpath into android/build.gradle'
-      );
+    if (!c.includes('chaquo.com/maven') || !c.includes('com.chaquo.python:gradle')) {
+      throw new Error('withChaquopy: failed to inject Chaquopy into root build.gradle');
     }
 
     cfg.modResults.contents = c;
@@ -73,35 +54,63 @@ function withProjectGradle(config) {
   });
 }
 
-/**
- * Apply Chaquopy plugin, add ABI filters, and configure the Python runtime.
- */
+function withAbiGradleProperties(config) {
+  return withGradleProperties(config, (cfg) => {
+    const props = cfg.modResults;
+
+    // Remove existing reactNativeArchitectures lines
+    for (let i = props.length - 1; i >= 0; i--) {
+      const p = props[i];
+      if (p.type === 'property' && p.key === 'reactNativeArchitectures') {
+        props.splice(i, 1);
+      }
+    }
+
+    // Force 64-bit only (Chaquopy 17 + Python 3.12+ requirement)
+    props.push({
+      type: 'property',
+      key: 'reactNativeArchitectures',
+      value: 'arm64-v8a,x86_64',
+    });
+
+    return cfg;
+  });
+}
+
 function withAppGradle(config) {
   const { path: pyPath, version: pyVersion } = detectBuildPython();
 
   return withAppBuildGradle(config, (cfg) => {
     let c = cfg.modResults.contents;
 
-    // Apply the plugin at the top of app/build.gradle
-    if (
-      !c.includes('apply plugin: "com.chaquo.python"') &&
-      !c.includes("apply plugin: 'com.chaquo.python'")
-    ) {
+    // 1. Apply Chaquopy plugin
+    if (!c.includes('apply plugin: "com.chaquo.python"') &&
+        !c.includes("apply plugin: 'com.chaquo.python'")) {
       c = c.replace(
         /(apply plugin: ['"]com\.android\.application['"])/,
         `$1\napply plugin: "com.chaquo.python"`
       );
     }
 
-    // Chaquopy requires ABI filters
-    if (!c.includes('abiFilters')) {
+    // 2. Replace any existing abiFilters with 64-bit only
+    if (/abiFilters\s*[=+]?\s*[\[\(]?['"]/.test(c)) {
+      c = c.replace(
+        /abiFilters\s*[=+]?\s*[\[\(]?([^\n\]\)]*)[\]\)]?/g,
+        'abiFilters "arm64-v8a", "x86_64"'
+      );
+    } else if (/ndk\s*\{/.test(c)) {
+      c = c.replace(
+        /ndk\s*\{/,
+        'ndk {\n            abiFilters "arm64-v8a", "x86_64"'
+      );
+    } else {
       c = c.replace(
         /(versionName\s+['"][^'"]+['"])/,
         `$1\n        ndk {\n            abiFilters "arm64-v8a", "x86_64"\n        }`
       );
     }
 
-    // Chaquopy runtime config — installs s-server from PyPI
+    // 3. chaquopy { } block — installs s-server from PyPI
     if (!c.includes('chaquopy {')) {
       const block = `
 chaquopy {
@@ -127,44 +136,30 @@ chaquopy {
   });
 }
 
-/**
- * Add cleartext HTTP + storage permissions to AndroidManifest.xml.
- */
 function withManifest(config) {
   return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults;
     const app = manifest.manifest.application?.[0];
-
     if (app) {
       app.$['android:usesCleartextTraffic'] = 'true';
     }
-
     if (!manifest.manifest['uses-permission']) {
       manifest.manifest['uses-permission'] = [];
     }
-
     const perms = manifest.manifest['uses-permission'];
     const add = (name, extra = {}) => {
       if (!perms.find((p) => p.$['android:name'] === name)) {
         perms.push({ $: { 'android:name': name, ...extra } });
       }
     };
-
     add('android.permission.INTERNET');
-    add('android.permission.MANAGE_EXTERNAL_STORAGE', {
-      'tools:ignore': 'ScopedStorage',
-    });
+    add('android.permission.MANAGE_EXTERNAL_STORAGE', { 'tools:ignore': 'ScopedStorage' });
     add('android.permission.READ_EXTERNAL_STORAGE');
     add('android.permission.WRITE_EXTERNAL_STORAGE');
-
     return cfg;
   });
 }
 
-/**
- * Copy Kotlin files + Python runner into generated android/ project,
- * and patch MainApplication.kt to register the native module + start Python.
- */
 function withFiles(config) {
   return withDangerousMod(config, [
     'android',
@@ -174,16 +169,11 @@ function withFiles(config) {
       const pkgDir = pkgName.replace(/\./g, path.sep);
       const javaDir = path.join(androidRoot, 'app', 'src', 'main', 'java', pkgDir);
 
-      // Copy Kotlin bridge files
       fs.mkdirSync(javaDir, { recursive: true });
       for (const name of ['PythonServerModule.kt', 'PythonServerPackage.kt']) {
-        fs.copyFileSync(
-          path.join(KOTLIN_SRC, name),
-          path.join(javaDir, name)
-        );
+        fs.copyFileSync(path.join(KOTLIN_SRC, name), path.join(javaDir, name));
       }
 
-      // Copy Python runner stub
       const pyDir = path.join(androidRoot, 'app', 'src', 'main', 'python');
       fs.mkdirSync(pyDir, { recursive: true });
       fs.copyFileSync(
@@ -191,7 +181,6 @@ function withFiles(config) {
         path.join(pyDir, 's_server_runner.py')
       );
 
-      // Patch MainApplication.kt
       const mainAppPath = path.join(javaDir, 'MainApplication.kt');
       if (fs.existsSync(mainAppPath)) {
         let c = fs.readFileSync(mainAppPath, 'utf8');
@@ -227,6 +216,7 @@ function withFiles(config) {
 
 module.exports = function withChaquopy(config) {
   config = withProjectGradle(config);
+  config = withAbiGradleProperties(config);
   config = withAppGradle(config);
   config = withManifest(config);
   config = withFiles(config);
