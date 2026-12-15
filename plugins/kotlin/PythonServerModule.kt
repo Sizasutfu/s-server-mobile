@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -41,7 +42,9 @@ class PythonServerModule(private val reactContext: ReactApplicationContext) :
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 reactContext.startActivity(intent)
             } else {
-                val activity = currentActivity
+                // FIX: currentActivity is no longer inherited from the module base class
+                // in recent React Native versions; read it from the context instead.
+                val activity = reactContext.currentActivity
                 if (activity != null) {
                     ActivityCompat.requestPermissions(
                         activity,
@@ -59,6 +62,10 @@ class PythonServerModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startServer(port: Int, rootPath: String, promise: Promise) {
         try {
+            // Make sure Chaquopy is running before using it.
+            if (!Python.isStarted()) {
+                Python.start(AndroidPlatform(reactContext))
+            }
             val py = Python.getInstance()
             val runner = py.getModule("s_server_runner")
             val code = runner.callAttr("start", port, rootPath).toString()
