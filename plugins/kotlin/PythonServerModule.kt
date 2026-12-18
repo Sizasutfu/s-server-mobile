@@ -40,7 +40,7 @@ class PythonServerModule(private val reactContext: ReactApplicationContext) :
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 reactContext.startActivity(intent)
             } else {
-                val activity = currentActivity
+                val activity = reactContext.currentActivity
                 if (activity != null) {
                     ActivityCompat.requestPermissions(
                         activity,
