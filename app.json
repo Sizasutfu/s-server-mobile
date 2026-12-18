@@ -16,7 +16,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.sizasutfu.sserver"
+      "bundleIdentifier": "com.sizacode.sserver"
     },
     "android": {
       "adaptiveIcon": {

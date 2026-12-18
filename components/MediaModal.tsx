@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Modal,
   View,
@@ -17,6 +17,7 @@ import Animated, {
 
 import { FileItem } from '../types/server';
 import { useDownload } from '../hooks/useDownload';
+import { getAuthHeaders } from '../lib/server';
 
 interface Props {
   visible: boolean;
@@ -26,7 +27,28 @@ interface Props {
 }
 
 export function MediaModal({ visible, item, authHeaders, onClose }: Props) {
-  const { download, progress } = useDownload(authHeaders, visible);
+  // Always read the current token from storage when the modal opens, so we
+  // never use headers captured before login finished.
+  const [headers, setHeaders] = useState<Record<string, string> | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    let live = true;
+    setHeaders(null);
+    getAuthHeaders()
+      .then((h) => {
+        if (!live) return;
+        const merged = { ...authHeaders, ...h };
+        console.log('[media] auth keys:', Object.keys(merged), item?.url);
+        setHeaders(merged);
+      })
+      .catch(() => live && setHeaders(authHeaders));
+    return () => {
+      live = false;
+    };
+  }, [visible, item?.url]);
+
+  const { download, progress } = useDownload(headers ?? authHeaders, visible);
   if (!item) return null;
 
   return (
@@ -61,11 +83,15 @@ export function MediaModal({ visible, item, authHeaders, onClose }: Props) {
           </Pressable>
         </View>
 
-        {item.kind === 'image' && (
-          <ZoomableImage url={item.url} authHeaders={authHeaders} />
+        {headers && item.kind === 'image' && (
+          <ZoomableImage url={item.url} authHeaders={headers} />
         )}
-        {item.kind === 'video' && (
-          <VideoPlayerView url={item.url} authHeaders={authHeaders} />
+        {headers && item.kind === 'video' && (
+          <VideoPlayerView
+            key={item.url}
+            url={item.url}
+            authHeaders={headers}
+          />
         )}
       </View>
     </Modal>

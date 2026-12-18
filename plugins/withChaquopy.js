@@ -114,7 +114,7 @@ chaquopy {
         version = "${pyVersion}"
         buildPython "${pyPath}"
         pip {
-            install("s-server")
+            install("s-server == 0.1.2")
         }
     }
     sourceSets {

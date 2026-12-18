@@ -31,15 +31,12 @@ export function BrowseScreen({
   const [listing, setListing] = useState<Listing | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [authHeaders, setAuthHeaders] = useState<Record<string, string>>({});
+  // null = not loaded yet; never render media with a placeholder {}.
+  const [authHeaders, setAuthHeaders] = useState<Record<string, string> | null>(null);
 
   const [mediaItem, setMediaItem] = useState<FileItem | null>(null);
   const [textItem, setTextItem] = useState<FileItem | null>(null);
   const [infoItem, setInfoItem] = useState<FileItem | null>(null);
-
-  useEffect(() => {
-    getAuthHeaders().then(setAuthHeaders);
-  }, []);
 
   useEffect(() => {
     load(path);
@@ -49,6 +46,8 @@ export function BrowseScreen({
     setBusy(true);
     setError(null);
     try {
+      // Re-read the token on every load so media always uses the current one.
+      setAuthHeaders(await getAuthHeaders());
       const html = await fetchListingHtml(config, p);
       const parsed = parseListing(html, buildUrl(config, p));
       setListing(parsed);
@@ -98,7 +97,7 @@ export function BrowseScreen({
   }
 
   function renderThumb(item: FileItem) {
-    if (item.kind === 'image') {
+    if (item.kind === 'image' && authHeaders) {
       return (
         <Image
           source={{ uri: item.url, headers: authHeaders }}
@@ -177,19 +176,19 @@ export function BrowseScreen({
       <MediaModal
         visible={mediaItem !== null}
         item={mediaItem}
-        authHeaders={authHeaders}
+        authHeaders={authHeaders ?? {}}
         onClose={() => setMediaItem(null)}
       />
       <TextModal
         visible={textItem !== null}
         item={textItem}
-        authHeaders={authHeaders}
+        authHeaders={authHeaders ?? {}}
         onClose={() => setTextItem(null)}
       />
       <InfoModal
         visible={infoItem !== null}
         item={infoItem}
-        authHeaders={authHeaders}
+        authHeaders={authHeaders ?? {}}
         onClose={() => setInfoItem(null)}
       />
     </SafeAreaView>

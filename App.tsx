@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   View,
   Text,
@@ -12,26 +12,60 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { BrowseScreen } from './components/BrowseScreen';
+import { LoginScreen } from './components/LoginScreen';
 import { ServerConfig } from './types/server';
+import { login, logout, saveToken, clearToken } from './lib/server';
 
 const { PythonServerModule } = NativeModules;
 
 const LOCAL_CONFIG: ServerConfig = { host: '127.0.0.1', port: 8000 };
 const SHARED_STORAGE = '/storage/emulated/0';
+const APP_PRIVATE_DIR = '/data/data/com.code.sserver/files';
 
-type Phase = 'perm' | 'starting' | 'ready' | 'error';
+type Phase =
+  | 'home'
+  | 'perm'
+  | 'starting'
+  | 'error'
+  | 'login'
+  | 'browse';
+
+type Mode = 'local' | 'remote';
 
 export default function App() {
-  const [phase, setPhase] = useState<Phase>('perm');
+  const [phase, setPhase] = useState<Phase>('home');
+  const [mode, setMode] = useState<Mode>('local');
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [rootPath, setRootPath] = useState<string>(SHARED_STORAGE);
+  const [remoteConfig, setRemoteConfig] = useState<ServerConfig | null>(null);
+  // Bumped on each new connection so BrowseScreen remounts with fresh state.
+  const [session, setSession] = useState(0);
 
-  useEffect(() => {
-    checkAndStart();
-  }, []);
+  const serverRunning = code !== null;
 
-  async function checkAndStart() {
+  // ---------- Server mode ----------
+
+  // The token store holds one token at a time, so (re)authenticate against
+  // the local server whenever we open it, replacing any remote token.
+  async function authLocal(accessCode: string) {
+    await clearToken();
+    try {
+      await login(LOCAL_CONFIG, accessCode); // saves the token if one is issued
+    } catch {
+      // local server may not need auth; BrowseScreen will surface real errors
+    }
+  }
+
+  async function handleStartServer() {
+    // Already running: just open the browser on it again.
+    if (serverRunning && code) {
+      await authLocal(code);
+      setMode('local');
+      setSession((s) => s + 1);
+      setPhase('browse');
+      return;
+    }
     try {
       const granted: boolean = await PythonServerModule.checkStoragePermission();
       if (!granted) {
@@ -55,7 +89,7 @@ export default function App() {
           {
             text: 'Done',
             onPress: () => {
-              setTimeout(checkAndStart, 500);
+              setTimeout(handleStartServer, 500);
             },
           },
         ]
@@ -73,11 +107,70 @@ export default function App() {
       setCode(c);
       setRootPath(root);
       await new Promise((r) => setTimeout(r, 1500));
-      setPhase('ready');
+      await authLocal(c);
+      setMode('local');
+      setSession((s) => s + 1);
+      setPhase('browse');
     } catch (e: any) {
       setError(String(e?.message || e));
       setPhase('error');
     }
+  }
+
+  async function handleStopServer() {
+    try {
+      await PythonServerModule.stopServer();
+      setCode(null);
+      setPhase('home');
+    } catch (e: any) {
+      Alert.alert('Could not stop server', String(e?.message || e));
+    }
+  }
+
+  // ---------- Client mode ----------
+
+  async function handleConnectSuccess(config: ServerConfig, token: string | null) {
+    // Make sure the token for THIS server is what's stored (or none at all,
+    // for --no-auth / old servers) so BrowseScreen's auth headers are right.
+    if (token) await saveToken(token);
+    else await clearToken();
+    setRemoteConfig(config);
+    setMode('remote');
+    setSession((s) => s + 1);
+    setPhase('browse');
+  }
+
+  // ---------- Screens ----------
+
+  if (phase === 'home') {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <SafeAreaView style={styles.center}>
+          <Text style={styles.logo}>S-Server</Text>
+          <Text style={styles.body}>
+            Share this phone's files, or browse files on another S-Server.
+          </Text>
+
+          <Pressable style={styles.btn} onPress={handleStartServer}>
+            <Text style={styles.btnText}>
+              {serverRunning ? 'Open my server' : 'Start server'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[styles.btn, styles.btnSecondary]}
+            onPress={() => setPhase('login')}
+          >
+            <Text style={styles.btnText}>Connect to server</Text>
+          </Pressable>
+
+          {serverRunning && (
+            <Text style={styles.hint}>Server running · {rootPath}</Text>
+          )}
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
   }
 
   if (phase === 'perm') {
@@ -94,9 +187,12 @@ export default function App() {
           </Pressable>
           <Pressable
             style={[styles.btn, styles.btnSecondary]}
-            onPress={() => startServer('/data/data/com.sizasutfu.sserver/files')}
+            onPress={() => startServer(APP_PRIVATE_DIR)}
           >
             <Text style={styles.btnText}>Skip (empty folder)</Text>
+          </Pressable>
+          <Pressable style={styles.linkBtn} onPress={() => setPhase('home')}>
+            <Text style={styles.linkText}>Back</Text>
           </Pressable>
         </SafeAreaView>
       </SafeAreaProvider>
@@ -109,7 +205,9 @@ export default function App() {
         <StatusBar style="light" />
         <SafeAreaView style={styles.center}>
           <ActivityIndicator color="#8ab4e8" size="large" />
-          <Text style={styles.body}>Starting local S-Server…</Text>
+          <Text style={[styles.body, { marginTop: 16 }]}>
+            Starting local S-Server…
+          </Text>
         </SafeAreaView>
       </SafeAreaProvider>
     );
@@ -122,25 +220,67 @@ export default function App() {
         <SafeAreaView style={styles.center}>
           <Text style={styles.title}>Failed to start server</Text>
           <Text style={styles.body}>{error || 'Unknown error'}</Text>
-          <Pressable style={styles.btn} onPress={checkAndStart}>
+          <Pressable style={styles.btn} onPress={handleStartServer}>
             <Text style={styles.btnText}>Retry</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.btn, styles.btnSecondary]}
+            onPress={() => setPhase('home')}
+          >
+            <Text style={styles.btnText}>Back</Text>
           </Pressable>
         </SafeAreaView>
       </SafeAreaProvider>
     );
   }
 
+  if (phase === 'login') {
+    return (
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <View style={{ flex: 1, backgroundColor: '#16181c' }}>
+          <LoginScreen onSuccess={handleConnectSuccess} />
+          <SafeAreaView edges={['bottom']} style={styles.loginFooter}>
+            <Pressable style={styles.linkBtn} onPress={() => setPhase('home')}>
+              <Text style={styles.linkText}>← Back to home</Text>
+            </Pressable>
+          </SafeAreaView>
+        </View>
+      </SafeAreaProvider>
+    );
+  }
+
+  // phase === 'browse'
+  const activeConfig =
+    mode === 'remote' && remoteConfig ? remoteConfig : LOCAL_CONFIG;
+
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
       <View style={{ flex: 1 }}>
         <BrowseScreen
-          config={LOCAL_CONFIG}
+          key={session}
+          config={activeConfig}
           onLogout={() => {
+            if (mode === 'remote') {
+              if (remoteConfig) logout(remoteConfig).catch(() => {});
+              clearToken().catch(() => {});
+              setRemoteConfig(null);
+              setPhase('home');
+              return;
+            }
             Alert.alert(
               'S-Server is running',
               `Serving: ${rootPath}\nAccess code: ${code}\n\nFrom another device on the same Wi-Fi, open:\nhttp://<this-phone-ip>:8000`,
-              [{ text: 'OK' }]
+              [
+                {
+                  text: 'Stop server',
+                  style: 'destructive',
+                  onPress: handleStopServer,
+                },
+                { text: 'Home', onPress: () => setPhase('home') },
+                { text: 'OK' },
+              ]
             );
           }}
         />
@@ -157,6 +297,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
+  logo: {
+    color: '#8ab4e8',
+    fontSize: 36,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
   title: {
     color: '#e6edf3',
     fontSize: 20,
@@ -171,13 +317,19 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: 24,
   },
+  hint: {
+    color: '#5a6370',
+    fontSize: 12,
+    marginTop: 24,
+    textAlign: 'center',
+  },
   btn: {
     paddingVertical: 14,
     paddingHorizontal: 28,
     borderRadius: 10,
     backgroundColor: '#2c5f96',
     marginTop: 12,
-    minWidth: 200,
+    minWidth: 220,
     alignItems: 'center',
   },
   btnSecondary: {
@@ -187,5 +339,18 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 15,
     fontWeight: '600',
+  },
+  linkBtn: {
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    marginTop: 8,
+  },
+  linkText: {
+    color: '#8ab4e8',
+    fontSize: 14,
+  },
+  loginFooter: {
+    backgroundColor: '#16181c',
+    alignItems: 'center',
   },
 });
