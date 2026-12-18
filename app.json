@@ -11,12 +11,10 @@
       "resizeMode": "contain",
       "backgroundColor": "#16181c"
     },
-    "assetBundlePatterns": [
-      "**/*"
-    ],
+    "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.sizacode.sserver"
+      "bundleIdentifier": "com.sizasutfu.sserver"
     },
     "android": {
       "adaptiveIcon": {
@@ -24,12 +22,19 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.sizacode.sserver",
-      "permissions": [
-        "INTERNET"
-      ]
+      "package": "com.sizasutfu.sserver",
+      "permissions": ["INTERNET"]
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableProguardInReleaseBuilds": true,
+            "enableShrinkResources": true
+          }
+        }
+      ],
       "./plugins/withChaquopy"
     ],
     "web": {

@@ -13,6 +13,23 @@ const CHAQUOPY_VERSION = '17.0.0';
 const KOTLIN_SRC = path.join(__dirname, 'kotlin');
 const PYTHON_SRC = path.join(__dirname, 'python');
 
+const SUPPORTED_ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'];
+
+/**
+ * Compute the ABI list from the EAS profile env var.
+ * `preview-arm64` sets ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a.
+ * Fall back to arm64-only for the smallest APK — every modern phone is arm64.
+ */
+function computeAbis() {
+  const raw = process.env.ORG_GRADLE_PROJECT_reactNativeArchitectures || '';
+  const list = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((a) => SUPPORTED_ABIS.includes(a));
+  return list.length ? list : ['arm64-v8a'];
+}
+
 function detectBuildPython() {
   const candidates = ['/usr/bin/python3', '/usr/local/bin/python3'];
   for (const p of candidates) {
@@ -21,7 +38,7 @@ function detectBuildPython() {
       const m = out.match(/Python (\d+\.\d+)/);
       if (m) return { path: p, version: m[1] };
     } catch {
-      // try next
+      // try next candidate
     }
   }
   return { path: '/usr/bin/python3', version: '3.14' };
@@ -65,10 +82,12 @@ function withAbiGradleProperties(config) {
       }
     }
 
+    const abiLine = computeAbis().join(',');
+
     props.push({
       type: 'property',
       key: 'reactNativeArchitectures',
-      value: 'arm64-v8a,x86_64',
+      value: abiLine,
     });
 
     return cfg;
@@ -77,38 +96,43 @@ function withAbiGradleProperties(config) {
 
 function withAppGradle(config) {
   const { path: pyPath, version: pyVersion } = detectBuildPython();
+  const abiFilterLine = computeAbis()
+    .map((a) => `"${a}"`)
+    .join(', ');
 
   return withAppBuildGradle(config, (cfg) => {
     let c = cfg.modResults.contents;
 
     // 1. Apply Chaquopy plugin
-    if (!c.includes('apply plugin: "com.chaquo.python"') &&
-        !c.includes("apply plugin: 'com.chaquo.python'")) {
+    if (
+      !c.includes('apply plugin: "com.chaquo.python"') &&
+      !c.includes("apply plugin: 'com.chaquo.python'")
+    ) {
       c = c.replace(
         /(apply plugin: ['"]com\.android\.application['"])/,
         `$1\napply plugin: "com.chaquo.python"`
       );
     }
 
-    // 2. Replace any existing abiFilters with 64-bit only
+    // 2. Replace any existing abiFilters with the computed list
     if (/abiFilters\s*[=+]?\s*[\[\(]?['"]/.test(c)) {
       c = c.replace(
         /abiFilters\s*[=+]?\s*[\[\(]?([^\n\]\)]*)[\]\)]?/g,
-        'abiFilters "arm64-v8a", "x86_64"'
+        `abiFilters ${abiFilterLine}`
       );
     } else if (/ndk\s*\{/.test(c)) {
       c = c.replace(
         /ndk\s*\{/,
-        'ndk {\n            abiFilters "arm64-v8a", "x86_64"'
+        `ndk {\n            abiFilters ${abiFilterLine}`
       );
     } else {
       c = c.replace(
         /(versionName\s+['"][^'"]+['"])/,
-        `$1\n        ndk {\n            abiFilters "arm64-v8a", "x86_64"\n        }`
+        `$1\n        ndk {\n            abiFilters ${abiFilterLine}\n        }`
       );
     }
 
-    // 3. chaquopy { } block — installs s-server 0.1.2 from PyPI
+    // 3. chaquopy { } block — installs s-server from PyPI
     if (!c.includes('chaquopy {')) {
       const block = `
 chaquopy {
@@ -138,22 +162,29 @@ function withManifest(config) {
   return withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults;
     const app = manifest.manifest.application?.[0];
+
     if (app) {
       app.$['android:usesCleartextTraffic'] = 'true';
     }
+
     if (!manifest.manifest['uses-permission']) {
       manifest.manifest['uses-permission'] = [];
     }
+
     const perms = manifest.manifest['uses-permission'];
     const add = (name, extra = {}) => {
       if (!perms.find((p) => p.$['android:name'] === name)) {
         perms.push({ $: { 'android:name': name, ...extra } });
       }
     };
+
     add('android.permission.INTERNET');
-    add('android.permission.MANAGE_EXTERNAL_STORAGE', { 'tools:ignore': 'ScopedStorage' });
+    add('android.permission.MANAGE_EXTERNAL_STORAGE', {
+      'tools:ignore': 'ScopedStorage',
+    });
     add('android.permission.READ_EXTERNAL_STORAGE');
     add('android.permission.WRITE_EXTERNAL_STORAGE');
+
     return cfg;
   });
 }
