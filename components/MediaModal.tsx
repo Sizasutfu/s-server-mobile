@@ -8,7 +8,11 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+} from 'react-native-gesture-handler';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -27,8 +31,6 @@ interface Props {
 }
 
 export function MediaModal({ visible, item, authHeaders, onClose }: Props) {
-  // Always read the current token from storage when the modal opens, so we
-  // never use headers captured before login finished.
   const [headers, setHeaders] = useState<Record<string, string> | null>(null);
 
   useEffect(() => {
@@ -59,41 +61,43 @@ export function MediaModal({ visible, item, authHeaders, onClose }: Props) {
       statusBarTranslucent
       presentationStyle="fullScreen"
     >
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <Text style={styles.title} numberOfLines={1}>
-            {item.name}
-          </Text>
-
-          <Pressable
-            style={styles.iconBtn}
-            onPress={() => download(item)}
-            disabled={progress !== null}
-            hitSlop={12}
-          >
-            <Text style={styles.iconText}>
-              {progress !== null
-                ? `${Math.round(progress * 100)}%`
-                : '⇩'}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <View style={styles.container}>
+          <View style={styles.header}>
+            <Text style={styles.title} numberOfLines={1}>
+              {item.name}
             </Text>
-          </Pressable>
 
-          <Pressable style={styles.iconBtn} onPress={onClose} hitSlop={12}>
-            <Text style={styles.iconText}>✕</Text>
-          </Pressable>
+            <Pressable
+              style={styles.iconBtn}
+              onPress={() => download(item)}
+              disabled={progress !== null}
+              hitSlop={12}
+            >
+              <Text style={styles.iconText}>
+                {progress !== null
+                  ? `${Math.round(progress * 100)}%`
+                  : '⇩'}
+              </Text>
+            </Pressable>
+
+            <Pressable style={styles.iconBtn} onPress={onClose} hitSlop={12}>
+              <Text style={styles.iconText}>✕</Text>
+            </Pressable>
+          </View>
+
+          {headers && item.kind === 'image' && (
+            <ZoomableImage url={item.url} authHeaders={headers} />
+          )}
+          {headers && item.kind === 'video' && (
+            <VideoPlayerView
+              key={item.url}
+              url={item.url}
+              authHeaders={headers}
+            />
+          )}
         </View>
-
-        {headers && item.kind === 'image' && (
-          <ZoomableImage url={item.url} authHeaders={headers} />
-        )}
-        {headers && item.kind === 'video' && (
-          <VideoPlayerView
-            key={item.url}
-            url={item.url}
-            authHeaders={headers}
-          />
-        )}
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

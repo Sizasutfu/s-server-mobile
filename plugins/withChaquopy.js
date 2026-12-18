@@ -21,7 +21,7 @@ function detectBuildPython() {
       const m = out.match(/Python (\d+\.\d+)/);
       if (m) return { path: p, version: m[1] };
     } catch {
-      // try next candidate
+      // try next
     }
   }
   return { path: '/usr/bin/python3', version: '3.14' };
@@ -65,7 +65,6 @@ function withAbiGradleProperties(config) {
       }
     }
 
-    // 64-bit only (Chaquopy 17 + Python 3.12+ requirement)
     props.push({
       type: 'property',
       key: 'reactNativeArchitectures',
@@ -82,6 +81,7 @@ function withAppGradle(config) {
   return withAppBuildGradle(config, (cfg) => {
     let c = cfg.modResults.contents;
 
+    // 1. Apply Chaquopy plugin
     if (!c.includes('apply plugin: "com.chaquo.python"') &&
         !c.includes("apply plugin: 'com.chaquo.python'")) {
       c = c.replace(
@@ -90,6 +90,7 @@ function withAppGradle(config) {
       );
     }
 
+    // 2. Replace any existing abiFilters with 64-bit only
     if (/abiFilters\s*[=+]?\s*[\[\(]?['"]/.test(c)) {
       c = c.replace(
         /abiFilters\s*[=+]?\s*[\[\(]?([^\n\]\)]*)[\]\)]?/g,
@@ -107,6 +108,7 @@ function withAppGradle(config) {
       );
     }
 
+    // 3. chaquopy { } block — installs s-server 0.1.2 from PyPI
     if (!c.includes('chaquopy {')) {
       const block = `
 chaquopy {
@@ -114,7 +116,7 @@ chaquopy {
         version = "${pyVersion}"
         buildPython "${pyPath}"
         pip {
-            install("s-server == 0.1.2")
+            install("s-server==0.1.2")
         }
     }
     sourceSets {
@@ -161,29 +163,13 @@ function withFiles(config) {
     'android',
     async (cfg) => {
       const androidRoot = cfg.modRequest.platformProjectRoot;
+      const pkgName = cfg.android?.package || 'com.sizasutfu.sserver';
+      const pkgDir = pkgName.replace(/\./g, path.sep);
+      const javaDir = path.join(androidRoot, 'app', 'src', 'main', 'java', pkgDir);
 
-      // FIX 1: no silent fallback to a different package name.
-      const pkgName = cfg.android?.package;
-      if (!pkgName) {
-        throw new Error('withChaquopy: set expo.android.package in app.json / app.config.js');
-      }
-      const javaDir = path.join(
-        androidRoot, 'app', 'src', 'main', 'java', ...pkgName.split('.')
-      );
       fs.mkdirSync(javaDir, { recursive: true });
-
-      // FIX 2: copy the Kotlin files AND force their `package` line to match the
-      // app package, so they always compile in the same package as MainApplication.
       for (const name of ['PythonServerModule.kt', 'PythonServerPackage.kt']) {
-        const src = path.join(KOTLIN_SRC, name);
-        if (!fs.existsSync(src)) {
-          throw new Error(`withChaquopy: missing ${src}`);
-        }
-        const kt = fs
-          .readFileSync(src, 'utf8')
-          .replace(/^\uFEFF/, '')
-          .replace(/^package .+$/m, `package ${pkgName}`);
-        fs.writeFileSync(path.join(javaDir, name), kt);
+        fs.copyFileSync(path.join(KOTLIN_SRC, name), path.join(javaDir, name));
       }
 
       const pyDir = path.join(androidRoot, 'app', 'src', 'main', 'python');
@@ -193,44 +179,34 @@ function withFiles(config) {
         path.join(pyDir, 's_server_runner.py')
       );
 
-      // FIX 3: patch MainApplication and fail loudly if a patch did not apply.
       const mainAppPath = path.join(javaDir, 'MainApplication.kt');
-      if (!fs.existsSync(mainAppPath)) {
-        throw new Error(`withChaquopy: MainApplication.kt not found at ${mainAppPath}`);
-      }
-      let c = fs.readFileSync(mainAppPath, 'utf8');
+      if (fs.existsSync(mainAppPath)) {
+        let c = fs.readFileSync(mainAppPath, 'utf8');
 
-      if (!c.includes('com.chaquo.python.Python')) {
-        c = c.replace(
-          /^(package .+)$/m,
-          `$1\n\nimport com.chaquo.python.Python\nimport com.chaquo.python.android.AndroidPlatform`
-        );
-      }
-
-      if (!c.includes('PythonServerPackage()')) {
-        c = c.replace(
-          /(PackageList\(this\)\.packages\.apply\s*\{)/,
-          `$1\n            add(PythonServerPackage())`
-        );
-      }
-
-      if (!c.includes('Python.start(')) {
-        const startCode = `\n    if (!Python.isStarted()) {\n        Python.start(AndroidPlatform(this))\n    }`;
-        if (/super\.onCreate\(\)/.test(c)) {
-          c = c.replace(/(super\.onCreate\(\)[^\n]*)/, `$1${startCode}`);
-        } else {
-          c = c.replace(/(override fun onCreate\(\)\s*\{)/, `$1${startCode}`);
+        if (!c.includes('com.chaquo.python.Python')) {
+          c = c.replace(
+            /^(package .+)$/m,
+            `$1\n\nimport com.chaquo.python.Python\nimport com.chaquo.python.android.AndroidPlatform`
+          );
         }
+
+        if (!c.includes('PythonServerPackage()')) {
+          c = c.replace(
+            /(PackageList\(this\)\.packages\.apply\s*\{)/,
+            `$1\n            add(PythonServerPackage())`
+          );
+        }
+
+        if (!c.includes('Python.start(')) {
+          c = c.replace(
+            /(override fun onCreate\(\)\s*\{)/,
+            `$1\n    if (!Python.isStarted()) {\n        Python.start(AndroidPlatform(this))\n    }`
+          );
+        }
+
+        fs.writeFileSync(mainAppPath, c);
       }
 
-      if (!c.includes('PythonServerPackage()')) {
-        throw new Error(
-          'withChaquopy: could not add PythonServerPackage() to MainApplication.kt ' +
-          '(PackageList(this).packages.apply { ... } not found)'
-        );
-      }
-
-      fs.writeFileSync(mainAppPath, c);
       return cfg;
     },
   ]);

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import 'react-native-gesture-handler';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +9,7 @@ import {
   Alert,
   NativeModules,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
@@ -20,7 +22,7 @@ const { PythonServerModule } = NativeModules;
 
 const LOCAL_CONFIG: ServerConfig = { host: '127.0.0.1', port: 8000 };
 const SHARED_STORAGE = '/storage/emulated/0';
-const APP_PRIVATE_DIR = '/data/data/com.code.sserver/files';
+const APP_PRIVATE_DIR = '/data/data/com.sizasutfu.sserver/files';
 
 type Phase =
   | 'home'
@@ -31,6 +33,18 @@ type Phase =
   | 'browse';
 
 type Mode = 'local' | 'remote';
+
+/** Every screen gets GestureHandlerRootView + SafeAreaProvider. */
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        {children}
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}
 
 export default function App() {
   const [phase, setPhase] = useState<Phase>('home');
@@ -46,19 +60,16 @@ export default function App() {
 
   // ---------- Server mode ----------
 
-  // The token store holds one token at a time, so (re)authenticate against
-  // the local server whenever we open it, replacing any remote token.
   async function authLocal(accessCode: string) {
     await clearToken();
     try {
-      await login(LOCAL_CONFIG, accessCode); // saves the token if one is issued
+      await login(LOCAL_CONFIG, accessCode);
     } catch {
       // local server may not need auth; BrowseScreen will surface real errors
     }
   }
 
   async function handleStartServer() {
-    // Already running: just open the browser on it again.
     if (serverRunning && code) {
       await authLocal(code);
       setMode('local');
@@ -130,8 +141,6 @@ export default function App() {
   // ---------- Client mode ----------
 
   async function handleConnectSuccess(config: ServerConfig, token: string | null) {
-    // Make sure the token for THIS server is what's stored (or none at all,
-    // for --no-auth / old servers) so BrowseScreen's auth headers are right.
     if (token) await saveToken(token);
     else await clearToken();
     setRemoteConfig(config);
@@ -144,8 +153,7 @@ export default function App() {
 
   if (phase === 'home') {
     return (
-      <SafeAreaProvider>
-        <StatusBar style="light" />
+      <Shell>
         <SafeAreaView style={styles.center}>
           <Text style={styles.logo}>S-Server</Text>
           <Text style={styles.body}>
@@ -169,14 +177,13 @@ export default function App() {
             <Text style={styles.hint}>Server running · {rootPath}</Text>
           )}
         </SafeAreaView>
-      </SafeAreaProvider>
+      </Shell>
     );
   }
 
   if (phase === 'perm') {
     return (
-      <SafeAreaProvider>
-        <StatusBar style="light" />
+      <Shell>
         <SafeAreaView style={styles.center}>
           <Text style={styles.title}>Storage permission needed</Text>
           <Text style={styles.body}>
@@ -195,28 +202,26 @@ export default function App() {
             <Text style={styles.linkText}>Back</Text>
           </Pressable>
         </SafeAreaView>
-      </SafeAreaProvider>
+      </Shell>
     );
   }
 
   if (phase === 'starting') {
     return (
-      <SafeAreaProvider>
-        <StatusBar style="light" />
+      <Shell>
         <SafeAreaView style={styles.center}>
           <ActivityIndicator color="#8ab4e8" size="large" />
           <Text style={[styles.body, { marginTop: 16 }]}>
             Starting local S-Server…
           </Text>
         </SafeAreaView>
-      </SafeAreaProvider>
+      </Shell>
     );
   }
 
   if (phase === 'error') {
     return (
-      <SafeAreaProvider>
-        <StatusBar style="light" />
+      <Shell>
         <SafeAreaView style={styles.center}>
           <Text style={styles.title}>Failed to start server</Text>
           <Text style={styles.body}>{error || 'Unknown error'}</Text>
@@ -230,14 +235,13 @@ export default function App() {
             <Text style={styles.btnText}>Back</Text>
           </Pressable>
         </SafeAreaView>
-      </SafeAreaProvider>
+      </Shell>
     );
   }
 
   if (phase === 'login') {
     return (
-      <SafeAreaProvider>
-        <StatusBar style="light" />
+      <Shell>
         <View style={{ flex: 1, backgroundColor: '#16181c' }}>
           <LoginScreen onSuccess={handleConnectSuccess} />
           <SafeAreaView edges={['bottom']} style={styles.loginFooter}>
@@ -246,7 +250,7 @@ export default function App() {
             </Pressable>
           </SafeAreaView>
         </View>
-      </SafeAreaProvider>
+      </Shell>
     );
   }
 
@@ -255,8 +259,7 @@ export default function App() {
     mode === 'remote' && remoteConfig ? remoteConfig : LOCAL_CONFIG;
 
   return (
-    <SafeAreaProvider>
-      <StatusBar style="light" />
+    <Shell>
       <View style={{ flex: 1 }}>
         <BrowseScreen
           key={session}
@@ -285,7 +288,7 @@ export default function App() {
           }}
         />
       </View>
-    </SafeAreaProvider>
+    </Shell>
   );
 }
 
