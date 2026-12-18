@@ -15,11 +15,6 @@ const PYTHON_SRC = path.join(__dirname, 'python');
 
 const SUPPORTED_ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'];
 
-/**
- * Compute the ABI list from the EAS profile env var.
- * `preview-arm64` sets ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a.
- * Fall back to arm64-only for the smallest APK — every modern phone is arm64.
- */
 function computeAbis() {
   const raw = process.env.ORG_GRADLE_PROJECT_reactNativeArchitectures || '';
   const list = raw
@@ -103,7 +98,6 @@ function withAppGradle(config) {
   return withAppBuildGradle(config, (cfg) => {
     let c = cfg.modResults.contents;
 
-    // 1. Apply Chaquopy plugin
     if (
       !c.includes('apply plugin: "com.chaquo.python"') &&
       !c.includes("apply plugin: 'com.chaquo.python'")
@@ -114,7 +108,6 @@ function withAppGradle(config) {
       );
     }
 
-    // 2. Replace any existing abiFilters with the computed list
     if (/abiFilters\s*[=+]?\s*[\[\(]?['"]/.test(c)) {
       c = c.replace(
         /abiFilters\s*[=+]?\s*[\[\(]?([^\n\]\)]*)[\]\)]?/g,
@@ -132,7 +125,6 @@ function withAppGradle(config) {
       );
     }
 
-    // 3. chaquopy { } block — installs s-server from PyPI
     if (!c.includes('chaquopy {')) {
       const block = `
 chaquopy {
@@ -194,7 +186,7 @@ function withFiles(config) {
     'android',
     async (cfg) => {
       const androidRoot = cfg.modRequest.platformProjectRoot;
-      const pkgName = cfg.android?.package || 'com.sizasutfu.sserver';
+      const pkgName = cfg.android?.package || 'com.sizacode.sserver';
       const pkgDir = pkgName.replace(/\./g, path.sep);
       const javaDir = path.join(androidRoot, 'app', 'src', 'main', 'java', pkgDir);
 

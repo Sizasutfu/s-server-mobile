@@ -22,7 +22,7 @@ const { PythonServerModule } = NativeModules;
 
 const LOCAL_CONFIG: ServerConfig = { host: '127.0.0.1', port: 8000 };
 const SHARED_STORAGE = '/storage/emulated/0';
-const APP_PRIVATE_DIR = '/data/data/com.sizasutfu.sserver/files';
+const APP_PRIVATE_DIR = '/data/data/com.sizacode.sserver/files';
 
 type Phase =
   | 'home'
@@ -54,14 +54,12 @@ export default function App() {
   const [localIp, setLocalIp] = useState<string | null>(null);
   const [rootPath, setRootPath] = useState<string>(SHARED_STORAGE);
   const [remoteConfig, setRemoteConfig] = useState<ServerConfig | null>(null);
-  // Bumped on each new connection so BrowseScreen remounts with fresh state.
   const [session, setSession] = useState(0);
 
   const serverRunning = code !== null;
 
   // ---------- Server mode ----------
 
-  // Clear any prior token before authenticating against the local server.
   async function authLocal(accessCode: string) {
     await clearToken();
     try {
@@ -72,7 +70,6 @@ export default function App() {
   }
 
   async function handleStartServer() {
-    // Already running: just open the browser again.
     if (serverRunning && code) {
       await authLocal(code);
       setMode('local');
@@ -121,7 +118,6 @@ export default function App() {
       setCode(c);
       setRootPath(root);
 
-      // Best-effort LAN IP lookup — null falls back to placeholder in the alert.
       try {
         const ip: string | null = await PythonServerModule.getLocalIp();
         setLocalIp(ip);

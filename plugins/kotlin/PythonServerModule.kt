@@ -1,4 +1,4 @@
-package com.sizasutfu.sserver
+package com.sizacode.sserver
 
 import android.Manifest
 import android.content.Intent

@@ -14,7 +14,7 @@
     "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.sizasutfu.sserver"
+      "bundleIdentifier": "com.sizacode.sserver"
     },
     "android": {
       "adaptiveIcon": {
@@ -22,7 +22,7 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.sizasutfu.sserver",
+      "package": "com.sizacode.sserver",
       "permissions": ["INTERNET"]
     },
     "plugins": [
