@@ -1,4 +1,4 @@
-package com.sizacode.sserver
+package com.sizasutfu.sserver
 
 import android.Manifest
 import android.content.Intent
@@ -9,7 +9,6 @@ import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -36,15 +35,12 @@ class PythonServerModule(private val reactContext: ReactApplicationContext) :
     fun requestStoragePermission(promise: Promise) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                // Takes the user to the "All files access" settings screen.
                 val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
                 intent.data = Uri.parse("package:${reactContext.packageName}")
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 reactContext.startActivity(intent)
             } else {
-                // FIX: currentActivity is no longer inherited from the module base class
-                // in recent React Native versions; read it from the context instead.
-                val activity = reactContext.currentActivity
+                val activity = currentActivity
                 if (activity != null) {
                     ActivityCompat.requestPermissions(
                         activity,
@@ -62,16 +58,37 @@ class PythonServerModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun startServer(port: Int, rootPath: String, promise: Promise) {
         try {
-            // Make sure Chaquopy is running before using it.
-            if (!Python.isStarted()) {
-                Python.start(AndroidPlatform(reactContext))
-            }
             val py = Python.getInstance()
             val runner = py.getModule("s_server_runner")
             val code = runner.callAttr("start", port, rootPath).toString()
             promise.resolve(code)
         } catch (e: Exception) {
             promise.reject("E_START_FAILED", e)
+        }
+    }
+
+    @ReactMethod
+    fun stopServer(promise: Promise) {
+        try {
+            val py = Python.getInstance()
+            val runner = py.getModule("s_server_runner")
+            runner.callAttr("stop")
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("E_STOP_FAILED", e)
+        }
+    }
+
+    @ReactMethod
+    fun getLocalIp(promise: Promise) {
+        try {
+            val py = Python.getInstance()
+            val runner = py.getModule("s_server_runner")
+            val ip = runner.callAttr("get_ip")?.toString()
+            promise.resolve(ip)
+        } catch (e: Exception) {
+            // Resolve with null instead of rejecting — JS falls back to placeholder.
+            promise.resolve(null)
         }
     }
 }

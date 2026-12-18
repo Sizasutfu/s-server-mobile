@@ -34,7 +34,7 @@ type Phase =
 
 type Mode = 'local' | 'remote';
 
-/** Every screen gets GestureHandlerRootView + SafeAreaProvider. */
+/** Every screen shares the same root + providers. */
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -51,6 +51,7 @@ export default function App() {
   const [mode, setMode] = useState<Mode>('local');
   const [error, setError] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);
+  const [localIp, setLocalIp] = useState<string | null>(null);
   const [rootPath, setRootPath] = useState<string>(SHARED_STORAGE);
   const [remoteConfig, setRemoteConfig] = useState<ServerConfig | null>(null);
   // Bumped on each new connection so BrowseScreen remounts with fresh state.
@@ -60,16 +61,18 @@ export default function App() {
 
   // ---------- Server mode ----------
 
+  // Clear any prior token before authenticating against the local server.
   async function authLocal(accessCode: string) {
     await clearToken();
     try {
       await login(LOCAL_CONFIG, accessCode);
     } catch {
-      // local server may not need auth; BrowseScreen will surface real errors
+      // local server may not need auth; BrowseScreen surfaces real errors
     }
   }
 
   async function handleStartServer() {
+    // Already running: just open the browser again.
     if (serverRunning && code) {
       await authLocal(code);
       setMode('local');
@@ -117,6 +120,15 @@ export default function App() {
       const c: string = await PythonServerModule.startServer(8000, root);
       setCode(c);
       setRootPath(root);
+
+      // Best-effort LAN IP lookup — null falls back to placeholder in the alert.
+      try {
+        const ip: string | null = await PythonServerModule.getLocalIp();
+        setLocalIp(ip);
+      } catch {
+        setLocalIp(null);
+      }
+
       await new Promise((r) => setTimeout(r, 1500));
       await authLocal(c);
       setMode('local');
@@ -132,6 +144,7 @@ export default function App() {
     try {
       await PythonServerModule.stopServer();
       setCode(null);
+      setLocalIp(null);
       setPhase('home');
     } catch (e: any) {
       Alert.alert('Could not stop server', String(e?.message || e));
@@ -257,6 +270,9 @@ export default function App() {
   // phase === 'browse'
   const activeConfig =
     mode === 'remote' && remoteConfig ? remoteConfig : LOCAL_CONFIG;
+  const shareUrl = localIp
+    ? `http://${localIp}:8000`
+    : `http://<this-phone-ip>:8000`;
 
   return (
     <Shell>
@@ -274,7 +290,7 @@ export default function App() {
             }
             Alert.alert(
               'S-Server is running',
-              `Serving: ${rootPath}\nAccess code: ${code}\n\nFrom another device on the same Wi-Fi, open:\nhttp://<this-phone-ip>:8000`,
+              `Serving: ${rootPath}\nAccess code: ${code}\n\nFrom another device on the same Wi-Fi, open:\n${shareUrl}\n\nTap "Stop server" to shut it down, or close the app from recent apps.`,
               [
                 {
                   text: 'Stop server',
